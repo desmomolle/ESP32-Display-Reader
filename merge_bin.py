@@ -80,28 +80,42 @@ def merge_bin(source, target, env):
     merged = os.path.join(build_dir, "display-reader-universal.bin")
 
     python_exe = env.subst("$PYTHONEXE")
-    esptool_dir = env.PioPlatform().get_package_dir("tool-esptoolpy")
-    esptool_py = os.path.join(esptool_dir, "esptool.py")
+    merged_ok = False
+    esptool_py = None
+    # Platform-Pakete: espressif32 <=6 liefert tool-esptoolpy (esptool.py),
+    # neuere Plattformen (9.x) nur tool-esptool (esptool 5.x, Binary/Modul).
+    for pkg in ("tool-esptoolpy", "tool-esptool"):
+        try:
+            pkg_dir = env.PioPlatform().get_package_dir(pkg)
+        except Exception:
+            pkg_dir = None
+        if pkg_dir and os.path.isfile(os.path.join(pkg_dir, "esptool.py")):
+            esptool_py = os.path.join(pkg_dir, "esptool.py")
+            break
 
-    cmd = (
-        f'{q(python_exe)} {q(esptool_py)} '
-        f'--chip {cfg["chip"]} merge_bin '
-        f'-o {q(merged)} '
-        f'--flash_mode {cfg["flash_mode"]} '
-        f'--flash_freq {cfg["flash_freq"]} '
-        f'--flash_size {cfg["flash_size"]} '
-        f'{cfg["bootloader_offset"]} {q(bootloader)} '
-        f'0x8000 {q(partitions)} '
-        f'0x10000 {q(firmware)}'
-    )
+    if esptool_py is None:
+        print("Warning: kein esptool.py gefunden (tool-esptoolpy fehlt), ueberspringe NUR den Merge-Schritt.")
+    else:
+        cmd = (
+            f'{q(python_exe)} {q(esptool_py)} '
+            f'--chip {cfg["chip"]} merge_bin '
+            f'-o {q(merged)} '
+            f'--flash_mode {cfg["flash_mode"]} '
+            f'--flash_freq {cfg["flash_freq"]} '
+            f'--flash_size {cfg["flash_size"]} '
+            f'{cfg["bootloader_offset"]} {q(bootloader)} '
+            f'0x8000 {q(partitions)} '
+            f'0x10000 {q(firmware)}'
+        )
 
-    print("Merging firmware image...")
-    print(cmd)
+        print("Merging firmware image...")
+        print(cmd)
 
-    result = env.Execute(cmd)
-    if result != 0:
-        print("Merge failed")
-        env.Exit(1)
+        result = env.Execute(cmd)
+        if result != 0:
+            print("Merge failed")
+            env.Exit(1)
+        merged_ok = True
 
     # Aktuelle Version lesen
     version_file = os.path.join(project_dir, "src", "version.txt")
@@ -116,9 +130,10 @@ def merge_bin(source, target, env):
     print(f"Copying {firmware} -> {firmware_versioned}")
     shutil.copy2(firmware, firmware_versioned)
 
-    merged_versioned = os.path.join(bins_dir, f"display-reader-universal{suffix}-v{version}.bin")
-    print(f"Copying {merged} -> {merged_versioned}")
-    shutil.copy2(merged, merged_versioned)
+    if merged_ok:
+        merged_versioned = os.path.join(bins_dir, f"display-reader-universal{suffix}-v{version}.bin")
+        print(f"Copying {merged} -> {merged_versioned}")
+        shutil.copy2(merged, merged_versioned)
 
     # --- docs-Ordner: Binaries fuer Web-Installer und OTA ---
     docs_dir = os.path.join(project_dir, "docs")
@@ -127,9 +142,10 @@ def merge_bin(source, target, env):
     os.makedirs(docs_dir, exist_ok=True)
 
     # Merged Binary fuer Web-Installer (esptool, offset 0x0)
-    docs_firmware = os.path.join(docs_dir, "firmware.bin")
-    print(f"Copying merged -> {docs_firmware}")
-    shutil.copy2(merged, docs_firmware)
+    if merged_ok:
+        docs_firmware = os.path.join(docs_dir, "firmware.bin")
+        print(f"Copying merged -> {docs_firmware}")
+        shutil.copy2(merged, docs_firmware)
 
     # App-only Binary fuer OTA-Update (Upload ueber Web-UI)
     docs_ota = os.path.join(docs_dir, "firmware-ota.bin")
@@ -140,6 +156,8 @@ def merge_bin(source, target, env):
     # "builds"-Eintrag pro chipFamily wird hier eingefuegt/aktualisiert. ---
     manifest_path = os.path.join(project_dir, "docs", SHARED_MANIFEST_SUBPATH)
     try:
+        if not merged_ok:
+            raise RuntimeError("Merge uebersprungen, Manifest bleibt unveraendert")
         try:
             with open(manifest_path, 'r') as f:
                 manifest = json.load(f)

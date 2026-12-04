@@ -425,7 +425,8 @@ static void acceptEvaluationPayload(const String &newPayload) {
   }
 
   // Störungserkennung (best-effort, Format real unbestätigt): kanal-Feld dekodiert
-  // als Buchstabe (z.B. 'A' bei A-01/A-03/A-05) => Störungs-Frame.
+  // als 'A' (A-01/A-03/A-05) => Störungs-Frame. Nur 'A'/'a' löst aus, andere Buchstaben
+  // (Fehllesungen wie E/H aus '0E ??', 'H8 88') nicht.
   // alarm_raw = kanal-Rohzeichen + Minus-Balken ('-' oder ' ') + wert-Rohzeichen.
   // Der Minus-Balken gehört bei Störungen zum Code und wird NICHT als negativer Wert gelesen.
   const String kanalRaw = String(doc["kanal_raw"] | "");
@@ -433,7 +434,8 @@ static void acceptEvaluationPayload(const String &newPayload) {
   const bool minusBar = doc["minus"] | false;
   bool alarm = false;
   for (size_t i = 0; i < kanalRaw.length(); i++) {
-    if (isalpha((unsigned char)kanalRaw[i])) alarm = true;
+    const unsigned char c = (unsigned char)kanalRaw[i];
+    if (c == 'A' || c == 'a') alarm = true;
   }
   // Die Störung erscheint nur im Wechsel mit Kanal/Wert. alarm_active/alarm_raw
   // bleiben deshalb ALARM_HOLD_MS nach dem letzten Störungs-Frame stehen (Latch);
