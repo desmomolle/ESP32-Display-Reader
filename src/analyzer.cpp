@@ -284,6 +284,7 @@ static int bitsToDigit(uint8_t bits) {
     case 0x07: return 7;
     case 0x7F: return 8;
     case 0x6F: return 9;
+    case 0x67: return 9; // schwanzlose 9 (a,b,c,f,g ohne d), NIBE-Schrift
     default: return -1;
   }
 }
@@ -318,6 +319,7 @@ static char bitsToSevenSegChar(uint8_t bits) {
     case 0x07: return '7';
     case 0x7F: return '8';
     case 0x6F: return '9';
+    case 0x67: return '9'; // schwanzlose 9
 
     // zusätzliche Buchstaben für Diehl Fehlerseite
     // Segmentreihenfolge: a,b,c,d,e,f,g -> Bits 0..6
