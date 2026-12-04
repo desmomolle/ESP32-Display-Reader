@@ -148,11 +148,15 @@ static String evaluateMedian3State(AppConfig &cfg) {
 
   prepareSeriesLight(cfg);
 
+  // Bestätigung (#5): Frames mit ~400 ms Abstand, damit Fehlgriffe einzelner
+  // Frames (z. B. 5/9-Verwechslung) nicht publiziert werden.
+  static const unsigned long CONFIRM_FRAME_GAP_MS = 400;
+
   bool ok1 = acquireStateFrame(d1);
-  delay(30);
+  delay(CONFIRM_FRAME_GAP_MS);
 
   bool ok2 = acquireStateFrame(d2);
-  delay(30);
+  delay(CONFIRM_FRAME_GAP_MS);
 
   bool ok3 = acquireStateFrame(d3);
 
@@ -163,7 +167,68 @@ static String evaluateMedian3State(AppConfig &cfg) {
   JsonDocument out;
   out["valid"] = true;
 
+  // 2-von-3-Bestätigung: ein Frame gilt als Übereinstimmung, wenn in ALLEN
+  // Sevenseg-ROIs (kanal UND wert) Wert und Rohzeichen identisch sind.
+  // Störungs-Frames (Buchstabe im Rohzeichen) werden nie unterdrückt.
+  JsonDocument *frames[3] = {&d1, &d2, &d3};
+  const bool oks[3] = {ok1, ok2, ok3};
+  bool hasSevenseg = false;
+  for (const auto &roi : cfg.rois) if (roi.type == "sevenseg") hasSevenseg = true;
+
+  auto frameSig = [&](int i) {
+    String sig;
+    for (const auto &roi : cfg.rois) {
+      if (roi.type != "sevenseg") continue;
+      sig += String((double)((*frames[i])[roi.id] | -1.0), 3);
+      sig += '|';
+      sig += String((*frames[i])[roi.id + "_raw"] | "");
+      sig += ';';
+    }
+    return sig;
+  };
+  int alarmFrame = -1;
+  for (int i = 0; i < 3 && alarmFrame < 0; i++) {
+    if (!oks[i]) continue;
+    for (const auto &roi : cfg.rois) {
+      if (roi.type != "sevenseg") continue;
+      const String raw = String((*frames[i])[roi.id + "_raw"] | "");
+      for (size_t k = 0; k < raw.length(); k++)
+        if (isalpha((unsigned char)raw[k])) alarmFrame = i;
+    }
+  }
+  int pick = -1;  // Index des bestätigten Frames
+  if (alarmFrame >= 0) {
+    pick = alarmFrame;
+  } else if (hasSevenseg) {
+    String sg[3];
+    for (int i = 0; i < 3; i++) if (oks[i]) sg[i] = frameSig(i);
+    if (oks[0] && oks[1] && sg[0] == sg[1]) pick = 0;
+    else if (oks[0] && oks[2] && sg[0] == sg[2]) pick = 0;
+    else if (oks[1] && oks[2] && sg[1] == sg[2]) pick = 1;
+    if (pick < 0) {
+      LOGI("confirm: kein 2-von-3-Konsens (%s | %s | %s), halte letzten Wert\n",
+           sg[0].c_str(), sg[1].c_str(), sg[2].c_str());
+      out["no_consensus"] = true;
+      out["valid"] = false;
+    }
+  }
+
   for (const auto &roi : cfg.rois) {
+    if (roi.type == "sevenseg" && pick >= 0) {
+      JsonDocument &d = *frames[pick];
+      const double v = d[roi.id] | -1.0;
+      out[roi.id + "_raw"] = String(d[roi.id + "_raw"] | "");
+      if (v < 0) {
+        out["valid"] = false;
+        out[roi.id] = -1;
+      } else if (roi.decimal_places > 0) {
+        out[roi.id] = v;
+      } else {
+        out[roi.id] = (int)round(v);
+      }
+      continue;
+    }
+    if (roi.type == "sevenseg") continue;  // kein Konsens: no_consensus-Payload
     if (roi.type == "symbol") {
       bool v1 = ok1 ? (d1[roi.id] | false) : false;
       bool v2 = ok2 ? (d2[roi.id] | false) : false;
@@ -174,51 +239,6 @@ static String evaluateMedian3State(AppConfig &cfg) {
 
       LOGD("median symbol roi=%s values=%d,%d,%d -> %d\n",
            roi.id.c_str(), v1, v2, v3, v);
-    } else if (roi.type == "sevenseg") {
-      double v1 = ok1 ? (d1[roi.id] | -1.0) : -1.0;
-      double v2 = ok2 ? (d2[roi.id] | -1.0) : -1.0;
-      double v3 = ok3 ? (d3[roi.id] | -1.0) : -1.0;
-
-      // Rohzeichen: Mehrheit der drei Frames, sonst Frame 2.
-      {
-        String r1 = ok1 ? String(d1[roi.id + "_raw"] | "") : String("");
-        String r2 = ok2 ? String(d2[roi.id + "_raw"] | "") : String("");
-        String r3 = ok3 ? String(d3[roi.id + "_raw"] | "") : String("");
-        out[roi.id + "_raw"] = (r1 == r3) ? r1 : r2;
-      }
-
-      double validVals[3];
-      int count = 0;
-      if (v1 >= 0) validVals[count++] = v1;
-      if (v2 >= 0) validVals[count++] = v2;
-      if (v3 >= 0) validVals[count++] = v3;
-
-      if (count == 0) {
-        out["valid"] = false;
-        out[roi.id] = -1;
-        LOGD("median sevenseg roi=%s values=%f,%f,%f -> invalid\n",
-             roi.id.c_str(), v1, v2, v3);
-      } else if (count == 1) {
-        if (roi.decimal_places > 0) {
-          out[roi.id] = validVals[0];
-        } else {
-          out[roi.id] = (int)round(validVals[0]);
-        }
-      } else if (count == 2) {
-        double v = (validVals[0] + validVals[1]) / 2.0;
-        if (roi.decimal_places > 0) {
-          out[roi.id] = v;
-        } else {
-          out[roi.id] = (int)round(v);
-        }
-      } else {
-        double v = median3Double(validVals[0], validVals[1], validVals[2]);
-        if (roi.decimal_places > 0) {
-          out[roi.id] = v;
-        } else {
-          out[roi.id] = (int)round(v);
-        }
-      }
     }
   }
 
@@ -389,6 +409,18 @@ static void acceptEvaluationPayload(const String &newPayload) {
   JsonDocument doc;
   if (deserializeJson(doc, newPayload)) {
     LOGE("New payload unparsable, keeping previous payload\n");
+    return;
+  }
+
+  if (doc["no_consensus"] | false) {
+    // Kein bestätigter Wert: letzten Payload unverändert halten (kein Alarm-Echo).
+    JsonDocument prev;
+    if (!deserializeJson(prev, lastPayload) && prev.is<JsonObject>() && prev.size() > 0) {
+      prev["alarm_frame"] = false;
+      lastPayload = "";
+      serializeJson(prev, lastPayload);
+    }
+    LOGI("Kein bestaetigter Wert, letzter Payload bleibt\n");
     return;
   }
 
