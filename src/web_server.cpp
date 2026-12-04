@@ -1,4 +1,5 @@
 #include "web_server.h"
+#include "readlog.h"
 
 #include <WiFi.h>
 #include <ArduinoJson.h>
@@ -422,6 +423,18 @@ void setupWebServer(WebServer &server, PubSubClient &mqtt, AppConfig &cfg, Strin
     server.send(200, "image/jpeg", "");
     server.client().write(jpg_buf, jpg_len);
     free(jpg_buf);
+  });
+
+  server.on("/api/readlog", HTTP_GET, [&]() {
+    LOGD("HTTP GET /api/readlog\n");
+    const size_t limit = server.hasArg("n") ? (size_t)server.arg("n").toInt() : 0;
+    server.sendHeader("Cache-Control", "no-store");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    readlogStream(limit, [](const String &chunk, void *ctx) {
+      static_cast<WebServer *>(ctx)->sendContent(chunk);
+    }, &server);
+    server.sendContent("");
   });
 
   server.on("/api/evaluate", HTTP_POST, [&]() {

@@ -18,6 +18,7 @@
 #include "diehl_reader.h"
 #include "mqtt_service.h"
 #include "web_server.h"
+#include "readlog.h"
 #include "ota_service.h"
 #include "light_service.h"
 
@@ -177,6 +178,14 @@ static String evaluateMedian3State(AppConfig &cfg) {
       double v1 = ok1 ? (d1[roi.id] | -1.0) : -1.0;
       double v2 = ok2 ? (d2[roi.id] | -1.0) : -1.0;
       double v3 = ok3 ? (d3[roi.id] | -1.0) : -1.0;
+
+      // Rohzeichen: Mehrheit der drei Frames, sonst Frame 2.
+      {
+        String r1 = ok1 ? String(d1[roi.id + "_raw"] | "") : String("");
+        String r2 = ok2 ? String(d2[roi.id + "_raw"] | "") : String("");
+        String r3 = ok3 ? String(d3[roi.id + "_raw"] | "") : String("");
+        out[roi.id + "_raw"] = (r1 == r3) ? r1 : r2;
+      }
 
       double validVals[3];
       int count = 0;
@@ -383,6 +392,38 @@ static void acceptEvaluationPayload(const String &newPayload) {
     return;
   }
 
+  // Störungserkennung (best-effort, Format real unbestätigt): kanal-Feld dekodiert
+  // als Buchstabe (z.B. 'A' bei A-01/A-03/A-05) => Störungs-Frame.
+  // alarm_raw = kanal-Rohzeichen + Minus-Balken ('-' oder ' ') + wert-Rohzeichen.
+  // Der Minus-Balken gehört bei Störungen zum Code und wird NICHT als negativer Wert gelesen.
+  const String kanalRaw = String(doc["kanal_raw"] | "");
+  const String wertRaw = String(doc["wert_raw"] | "");
+  const bool minusBar = doc["minus"] | false;
+  bool alarm = false;
+  for (size_t i = 0; i < kanalRaw.length(); i++) {
+    if (isalpha((unsigned char)kanalRaw[i])) alarm = true;
+  }
+  // Die Störung erscheint nur im Wechsel mit Kanal/Wert. alarm_active/alarm_raw
+  // bleiben deshalb ALARM_HOLD_MS nach dem letzten Störungs-Frame stehen (Latch);
+  // alarm_frame ist true nur im Störungs-Frame selbst.
+  static const unsigned long ALARM_HOLD_MS = 180000UL;
+  static unsigned long lastAlarmMs = 0;
+  static String lastAlarmRaw = "";
+  if (alarm) {
+    lastAlarmMs = millis();
+    lastAlarmRaw = kanalRaw + (minusBar ? "-" : " ") + wertRaw;
+  }
+  const bool alarmLatched = (lastAlarmMs != 0) && (millis() - lastAlarmMs < ALARM_HOLD_MS);
+  doc["alarm_frame"] = alarm;
+  doc["alarm_active"] = alarmLatched;
+  doc["alarm_raw"] = alarmLatched ? lastAlarmRaw : String("");
+  if (alarm) {
+    doc["valid"] = false;
+    for (const auto &roi : cfg.rois) {
+      if (roi.type == "sevenseg") doc[roi.id] = -1;
+    }
+  }
+
   bool hasNumericRoi = false;
   bool anyNumericValue = false;
 
@@ -411,9 +452,20 @@ static void acceptEvaluationPayload(const String &newPayload) {
     }
   }
 
-  applyNegateSymbols(doc, cfg);
+  if (alarm) {
+    // Keine Temperatur verbuchen, nichts halten; Display ist an (zeigt Störung).
+    for (const auto &roi : cfg.rois) {
+      if (roi.type == "sevenseg") doc[roi.id] = nullptr;
+    }
+    doc["display_active"] = true;
+    LOGI("Stoerung erkannt: alarm_raw='%s'\n", ((String)(doc["alarm_raw"] | "")).c_str());
+  } else {
+    applyNegateSymbols(doc, cfg);
+  }
 
-  if (hasNumericRoi && !anyNumericValue) {
+  readlogAdd(kanalRaw, wertRaw, minusBar, !alarm && (doc["valid"] | false), alarm);
+
+  if (hasNumericRoi && !anyNumericValue && !alarm) {
     LOGI("Display blank, publishing display_active=false\n");
   } else if (!(doc["valid"] | false)) {
     LOGE("New payload partially invalid (hold_last_valid=%d)\n", cfg.mqtt.hold_last_valid);

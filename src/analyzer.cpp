@@ -534,7 +534,8 @@ static bool evaluateSevenSegDebug(camera_fb_t *fb, const Roi &roi, const SegSamp
   return true;
 }
 
-static bool evaluateSevenSegNoDebug(camera_fb_t *fb, const Roi &roi, const SegSample segs[7], double &outValue) {
+static bool evaluateSevenSegNoDebug(camera_fb_t *fb, const Roi &roi, const SegSample segs[7], double &outValue, String *rawOut = nullptr) {
+  if (rawOut) *rawOut = "";
   int digits = 0;
   int gap = 0;
   int digitW = 0;
@@ -569,6 +570,12 @@ static bool evaluateSevenSegNoDebug(camera_fb_t *fb, const Roi &roi, const SegSa
 
     LOGA("mqtt sevenseg roi=%s digit=%d bits=0x%02X value=%d\n",
          roi.id.c_str(), i, bits, d);
+
+    // Rohzeichen je Stelle ('_' = leer, '?' = unbekanntes Muster) für Ring-Log/Störungserkennung.
+    if (rawOut) {
+      const char rc = bitsToSevenSegChar(bits);
+      *rawOut += (rc == '\0') ? '_' : rc;
+    }
 
     if (d >= 0) {
       started = true;
@@ -620,7 +627,9 @@ bool evaluateStateToJson(camera_fb_t *fb, AppConfig &cfg, JsonDocument &doc) {
     } else if (roi.type == "sevenseg") {
       const SegSample *segs = findProfile(cfg.seg_profiles, roi.seg_profile);
       double value = -1.0;
-      bool ok = evaluateSevenSegNoDebug(fb, roi, segs, value);
+      String rawText;
+      bool ok = evaluateSevenSegNoDebug(fb, roi, segs, value, &rawText);
+      doc[roi.id + "_raw"] = rawText;
 
       if (!ok) {
         doc["valid"] = false;
