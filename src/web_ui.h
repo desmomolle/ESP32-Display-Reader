@@ -666,6 +666,15 @@ progress{
           <label><input id="cam_hflip" type="checkbox">Horizontal Flip</label>
         </div>
 
+        <label>Rotation (°)
+          <select id="cam_rotate">
+            <option value="0">0</option>
+            <option value="90">90 (im Uhrzeigersinn)</option>
+            <option value="180">180</option>
+            <option value="270">270 (gegen Uhrzeigersinn)</option>
+          </select>
+        </label>
+
         <label class="collapsibleToggle">
           <input id="stream_enabled" type="checkbox">
           <span>🎥 aktivate Live Stream</span>
@@ -1700,6 +1709,7 @@ function fillPanels(){
   document.getElementById('cam_auto_whitebalance').checked = !!state.config.camera.auto_whitebalance;
   document.getElementById('cam_vflip').checked = !!state.config.camera.vflip;
   document.getElementById('cam_hflip').checked = !!state.config.camera.hflip;
+  document.getElementById('cam_rotate').value = String(state.config.camera.rotate || 0);
   document.getElementById('cam_aec_value').value = state.config.camera.aec_value ?? 300;
   document.getElementById('cam_agc_gain').value = state.config.camera.agc_gain ?? 0;
 
@@ -1777,6 +1787,7 @@ function updatePanelsFromForm(){
   state.config.camera.auto_whitebalance = document.getElementById('cam_auto_whitebalance').checked;
   state.config.camera.vflip = document.getElementById('cam_vflip').checked;
   state.config.camera.hflip = document.getElementById('cam_hflip').checked;
+  state.config.camera.rotate = parseInt(document.getElementById('cam_rotate').value, 10) || 0;
   state.config.camera.aec_value = parseInt(document.getElementById('cam_aec_value').value || '300', 10);
   state.config.camera.agc_gain = parseInt(document.getElementById('cam_agc_gain').value || '0', 10);
 
@@ -2839,7 +2850,7 @@ async function testEval(){
   'f_id','f_label','f_ha_enabled','f_ha_name','f_ha_unit','f_ha_icon','f_ha_device_class','f_ha_state_class',
   'f_type','f_gate_symbol','f_invert_logic','f_auto_threshold','f_stretch_contrast','f_confidence_margin','f_x','f_y','f_w','f_h','f_threshold','f_gap','f_digits','f_decimal_places','f_on','f_off',
   'cam_model','cam_frame','cam_jpeg_quality',
-  'cam_auto_exposure','cam_auto_gain','cam_auto_whitebalance','cam_vflip','cam_hflip','cam_aec_value','cam_agc_gain',
+  'cam_auto_exposure','cam_auto_gain','cam_auto_whitebalance','cam_vflip','cam_hflip','cam_rotate','cam_aec_value','cam_agc_gain',
   'm_image_enabled','m_hold_last_valid',
   'stream_enabled',
   'l_enabled','l_gpio','l_brightness','l_settle','l_capture_only','l_invert',

@@ -8,6 +8,65 @@
 static bool g_cameraHealthy = false;
 static unsigned long g_captureFailureCount = 0;
 static AppConfig g_lastCfg;
+static int g_rotate = 0;  // aktive Software-Drehung (0/90/180/270), gesetzt in cameraApplySettings()
+
+// fb-Lifecycle bei Software-Drehung:
+// - rotate==0: cameraCapture() gibt das Treiber-fb unveraendert zurueck (zero-copy);
+//   cameraRelease() ruft esp_camera_fb_return().
+// - rotate!=0: Treiber-fb wird in einen PSRAM-Puffer gedreht und sofort zurueckgegeben.
+//   Konsumenten bekommen ein eigenes Heap-camera_fb_t (RotatedFb).
+// Drehrichtung: 90 = im Uhrzeigersinn, 270 = gegen den Uhrzeigersinn.
+// Selbst allozierte fbs sind in g_rotatedLive registriert; cameraRelease() unterscheidet darueber
+// (kein Lesen hinter dem Treiber-struct).
+struct RotatedFb {
+  camera_fb_t fb;  // muss erstes Member sein
+};
+static const int ROTATED_SLOTS = 4;
+static RotatedFb *g_rotatedLive[ROTATED_SLOTS] = {nullptr};
+
+static camera_fb_t* rotateFrame(camera_fb_t *src, int rot) {
+  if (!src || src->format != PIXFORMAT_GRAYSCALE || !src->buf) return src;
+  const size_t w = src->width, h = src->height, n = w * h;
+  if (src->len < n) return src;
+
+  uint8_t *dst = (uint8_t *)heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+  RotatedFb *r = dst ? (RotatedFb *)malloc(sizeof(RotatedFb)) : nullptr;
+  int slot = -1;
+  for (int i = 0; r && i < ROTATED_SLOTS; i++) if (!g_rotatedLive[i]) { slot = i; break; }
+  if (!dst || !r || slot < 0) {
+    LOGE("rotateFrame: alloc failed (%u bytes), returning unrotated frame\n", (unsigned)n);
+    if (dst) free(dst);
+    if (r) free(r);
+    return src;
+  }
+
+  const uint8_t *s = src->buf;
+  size_t nw = w, nh = h;
+  if (rot == 180) {
+    for (size_t i = 0; i < n; i++) dst[n - 1 - i] = s[i];
+  } else if (rot == 90) {  // CW: neues (x,y) <- alt (y, h-1-x); neue Breite = h
+    nw = h; nh = w;
+    for (size_t y = 0; y < h; y++)
+      for (size_t x = 0; x < w; x++)
+        dst[x * h + (h - 1 - y)] = s[y * w + x];
+  } else {  // 270, CCW
+    nw = h; nh = w;
+    for (size_t y = 0; y < h; y++)
+      for (size_t x = 0; x < w; x++)
+        dst[(w - 1 - x) * h + y] = s[y * w + x];
+  }
+
+  memset(r, 0, sizeof(RotatedFb));
+  g_rotatedLive[slot] = r;
+  r->fb.buf = dst;
+  r->fb.len = n;
+  r->fb.width = nw;
+  r->fb.height = nh;
+  r->fb.format = PIXFORMAT_GRAYSCALE;
+  r->fb.timestamp = src->timestamp;
+  esp_camera_fb_return(src);
+  return &r->fb;
+}
 
 static framesize_t cameraFrameSizeFromConfig(const AppConfig &cfg, int &resolvedW, int &resolvedH) {
   if (cfg.camera.width == 160 && cfg.camera.height == 120) {
@@ -145,6 +204,8 @@ static void fillCameraConfig(camera_config_t &c, const AppConfig &cfg) {
 }
 
 bool cameraApplySettings(const AppConfig &cfg) {
+  g_rotate = cfg.camera.rotate;
+  if (g_rotate != 90 && g_rotate != 180 && g_rotate != 270) g_rotate = 0;
   sensor_t *s = esp_camera_sensor_get();
   if (!s) {
     LOGE("cameraApplySettings: sensor not available\n");
@@ -299,12 +360,22 @@ camera_fb_t* cameraCapture() {
     g_captureFailureCount++;
   } else {
     g_cameraHealthy = true;
+    if (g_rotate != 0) fb = rotateFrame(fb, g_rotate);
   }
   return fb;
 }
 
 void cameraRelease(camera_fb_t *fb) {
-  if (fb) esp_camera_fb_return(fb);
+  if (!fb) return;
+  for (int i = 0; i < ROTATED_SLOTS; i++) {
+    if (g_rotatedLive[i] == (RotatedFb *)fb) {
+      g_rotatedLive[i] = nullptr;
+      free(fb->buf);
+      free(fb);
+      return;
+    }
+  }
+  esp_camera_fb_return(fb);
 }
 
 bool cameraToJpeg(camera_fb_t *fb, int quality, uint8_t **jpg_buf, size_t *jpg_len) {

@@ -30,6 +30,7 @@ struct CameraConfig {
 
   bool vflip;
   bool hflip;
+  int rotate;  // Software-Drehung nach Capture: 0/90/180/270 (90 = im Uhrzeigersinn)
 };
 
 struct LightConfig {

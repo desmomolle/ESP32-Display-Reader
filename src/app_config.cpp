@@ -103,6 +103,7 @@ void loadDefaultConfig(AppConfig &cfg) {
   cfg.camera.agc_gain = 0;
   cfg.camera.vflip = false;
   cfg.camera.hflip = false;
+  cfg.camera.rotate = 0;
   normalizeCameraFrame(cfg.camera);
 
   /* Light */
@@ -307,6 +308,7 @@ String configToJson(const AppConfig &cfg) {
   doc["camera"]["agc_gain"] = cfg.camera.agc_gain;
   doc["camera"]["vflip"] = cfg.camera.vflip;
   doc["camera"]["hflip"] = cfg.camera.hflip;
+  doc["camera"]["rotate"] = cfg.camera.rotate;
 
   /* Light */
 
@@ -450,6 +452,10 @@ bool configFromJson(const String &json, AppConfig &cfg) {
   next.camera.agc_gain = doc["camera"]["agc_gain"] | cfg.camera.agc_gain;
   next.camera.vflip = doc["camera"]["vflip"] | false;
   next.camera.hflip = doc["camera"]["hflip"] | false;
+  next.camera.rotate = doc["camera"]["rotate"] | 0;
+  if (next.camera.rotate != 90 && next.camera.rotate != 180 && next.camera.rotate != 270) {
+    next.camera.rotate = 0;
+  }
   normalizeCameraFrame(next.camera);
 
   /* Light */
