@@ -5,6 +5,7 @@
 #include "app_config.h"
 
 String evaluateCurrent(camera_fb_t *fb, AppConfig &cfg);
+void applyNegateSymbols(JsonVariant doc, const AppConfig &cfg);
 String evaluateStateOnly(camera_fb_t *fb, AppConfig &cfg);
 
 // kompakte Einzelbild-Auswertung für Median/Voting

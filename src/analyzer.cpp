@@ -647,6 +647,21 @@ bool evaluateStateToJson(camera_fb_t *fb, AppConfig &cfg, JsonDocument &doc) {
   return true;
 }
 
+// Negiert gültige Sevenseg-Werte, deren negate_symbol im Dokument AN ist.
+// Ungültige Werte (-1/null) bleiben unberührt. Kanalunabhängig.
+void applyNegateSymbols(JsonVariant doc, const AppConfig &cfg) {
+  for (const auto &roi : cfg.rois) {
+    if (roi.type != "sevenseg" || roi.negate_symbol.isEmpty()) continue;
+    if (!(doc[roi.negate_symbol] | false)) continue;
+    JsonVariant v = doc[roi.id];
+    if (!v.is<double>() && !v.is<int>()) continue;
+    const double d = v.as<double>();
+    if (d <= 0) continue;
+    if (roi.decimal_places > 0) doc[roi.id] = -d;
+    else doc[roi.id] = -(int)round(d);
+  }
+}
+
 String evaluateCurrent(camera_fb_t *fb, AppConfig &cfg) {
   JsonDocument doc;
   doc["ok"] = true;
@@ -715,6 +730,8 @@ String evaluateCurrent(camera_fb_t *fb, AppConfig &cfg) {
       }
     }
   }
+
+  applyNegateSymbols(result, cfg);
 
   String out;
   serializeJson(doc, out);

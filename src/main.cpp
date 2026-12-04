@@ -411,6 +411,8 @@ static void acceptEvaluationPayload(const String &newPayload) {
     }
   }
 
+  applyNegateSymbols(doc, cfg);
+
   if (hasNumericRoi && !anyNumericValue) {
     LOGI("Display blank, publishing display_active=false\n");
   } else if (!(doc["valid"] | false)) {

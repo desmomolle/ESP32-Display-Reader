@@ -144,6 +144,10 @@ struct Roi {
   // Multiplex-Modus: Sevenseg-ROI gilt nur in Bildern, in denen dieses Symbol-ROI AN ist.
   // Leer = immer sichtbar.
   String gate_symbol;
+
+  // Vorzeichen: Ist dieses Symbol-ROI AN, wird der publizierte Wert negiert
+  // (Minus-Balken links der Ziffern). Leer = nie negieren.
+  String negate_symbol;
 };
 
 struct AppConfig {

@@ -278,6 +278,7 @@ static void roiToJson(JsonObject o, const Roi &r) {
   o["ha_state_class"] = r.ha_state_class;
   o["seg_profile"] = r.seg_profile;
   o["gate_symbol"] = r.gate_symbol;
+  o["negate_symbol"] = r.negate_symbol;
 }
 
 String configToJson(const AppConfig &cfg) {
@@ -702,6 +703,7 @@ bool configFromJson(const String &json, AppConfig &cfg) {
 
       r.seg_profile = jsonStringOrDefault(o["seg_profile"], "standard");
       r.gate_symbol = jsonStringOrDefault(o["gate_symbol"], "");
+      r.negate_symbol = jsonStringOrDefault(o["negate_symbol"], "");
 
       if (r.digits < 1) r.digits = 1;
       if (r.digits > 10) r.digits = 10;
